@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+  namespace: matchpulse
+  labels:
+    app.kubernetes.io/part-of: matchpulse
+# Non-sensitive configuration only. Connection details and the database
+# password live in the "backend-secret" Secret (see scripts/create-secret.sh).
+data:
+  NODE_ENV: "production"
+  PORT: "8080"
+  PGSSLMODE: "require"
+  PGPOOL_MAX: "10"
+  ALLOWED_ORIGIN: "*"

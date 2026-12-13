@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: matchpulse
+  labels:
+    app: backend
+spec:
+  # ClusterIP only: the backend is reachable inside the cluster, never from
+  # the public internet. nginx (frontend) proxies /api/* to this Service.
+  type: ClusterIP
+  selector:
+    app: backend
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

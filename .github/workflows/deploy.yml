@@ -1,0 +1,164 @@
+name: Deploy to EKS
+
+# Builds versioned images, pushes them to ECR, then rolls them out on EKS.
+# Authentication uses GitHub OIDC -> AWS IAM role (no long-lived AWS keys).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "k8s/**"
+      - ".github/workflows/deploy.yml"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'matchpulse' }}
+  NAMESPACE: matchpulse
+  BACKEND_REPO: matchpulse-backend
+  FRONTEND_REPO: matchpulse-frontend
+
+jobs:
+  test:
+    name: Test application
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Backend checks
+        working-directory: backend
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Frontend checks
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+  build-and-push:
+    name: Build and push ${{ matrix.service }}
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: backend
+            context: ./backend
+            repository: matchpulse-backend
+          - service: frontend
+            context: ./frontend
+            repository: matchpulse-frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push versioned image
+        run: |
+          IMAGE="${{ steps.ecr.outputs.registry }}/${{ matrix.repository }}:${GITHUB_SHA::7}"
+          echo "Building $IMAGE"
+          docker build -t "$IMAGE" "${{ matrix.context }}"
+          docker push "$IMAGE"
+
+  deploy:
+    name: Deploy to EKS
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Point kubectl at the cluster
+        run: aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
+
+      - name: Resolve image URIs for this commit
+        id: images
+        run: |
+          REGISTRY="$(aws sts get-caller-identity --query Account --output text).dkr.ecr.${AWS_REGION}.amazonaws.com"
+          echo "backend=${REGISTRY}/${BACKEND_REPO}:${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "frontend=${REGISTRY}/${FRONTEND_REPO}:${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Apply Kubernetes manifests
+        run: |
+          # Namespace and Services first so namespaced resources and nginx
+          # upstream resolution work on a fresh cluster.
+          kubectl apply -f k8s/namespace.yaml
+          kubectl apply -f k8s/configmap.yaml
+          kubectl apply -f k8s/backend-service.yaml
+          kubectl apply -f k8s/frontend-service.yaml
+          kubectl apply -f k8s/
+
+      - name: Roll out the new images
+        id: deploy
+        run: |
+          kubectl set image "deployment/backend" \
+            "backend=${{ steps.images.outputs.backend }}" -n "$NAMESPACE"
+          kubectl set image "deployment/frontend" \
+            "frontend=${{ steps.images.outputs.frontend }}" -n "$NAMESPACE"
+
+          kubectl annotate "deployment/backend" \
+            "kubernetes.io/change-cause=CI ${GITHUB_SHA::7} by ${GITHUB_ACTOR}" \
+            -n "$NAMESPACE" --overwrite
+          kubectl annotate "deployment/frontend" \
+            "kubernetes.io/change-cause=CI ${GITHUB_SHA::7} by ${GITHUB_ACTOR}" \
+            -n "$NAMESPACE" --overwrite
+
+          kubectl rollout status "deployment/backend" -n "$NAMESPACE" --timeout=240s
+          kubectl rollout status "deployment/frontend" -n "$NAMESPACE" --timeout=240s
+
+      - name: Show deployment status
+        if: always()
+        run: |
+          kubectl get deployments,pods,hpa -n "$NAMESPACE" -o wide
+          kubectl get ingress -n "$NAMESPACE"
+
+      # If the rollout fails, undo to the previous ReplicaSet and print the
+      # evidence a developer needs to investigate.
+      - name: Roll back on failure
+        if: failure() && steps.deploy.outcome == 'failure'
+        run: |
+          echo "::error::Rollout failed. Rolling back to the previous version."
+          kubectl rollout undo deployment/backend -n "$NAMESPACE" || true
+          kubectl rollout undo deployment/frontend -n "$NAMESPACE" || true
+          kubectl rollout status deployment/backend -n "$NAMESPACE" --timeout=120s || true
+          kubectl rollout status deployment/frontend -n "$NAMESPACE" --timeout=120s || true
+
+          kubectl describe deployment/backend -n "$NAMESPACE" | tail -40
+          kubectl get events -n "$NAMESPACE" --sort-by=.lastTimestamp | tail -30
+          kubectl logs -n "$NAMESPACE" -l app=backend --tail=50 --all-containers=true || true
+          exit 1

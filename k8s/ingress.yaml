@@ -1,0 +1,31 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: matchpulse
+  namespace: matchpulse
+  labels:
+    app.kubernetes.io/part-of: matchpulse
+  annotations:
+    # Annotations consumed by the AWS Load Balancer Controller.
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80}]'
+    alb.ingress.kubernetes.io/healthcheck-path: /
+    alb.ingress.kubernetes.io/healthcheck-protocol: HTTP
+    alb.ingress.kubernetes.io/success-codes: "200"
+    alb.ingress.kubernetes.io/group.name: matchpulse
+    alb.ingress.kubernetes.io/tags: Environment=learning,Project=matchpulse
+spec:
+  ingressClassName: alb
+  rules:
+    - http:
+        paths:
+          # All public traffic enters through the frontend Service. The
+          # frontend's nginx then proxies /api/* to the internal backend.
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: 8080

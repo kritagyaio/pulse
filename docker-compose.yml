@@ -1,0 +1,69 @@
+name: matchpulse
+
+# Local, production-shaped stack: PostgreSQL + backend + frontend.
+# This is the fastest way to run and understand the whole app before using AWS.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: matchpulse
+      POSTGRES_PASSWORD: matchpulse
+      POSTGRES_DB: matchpulse
+    ports:
+      - "5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U matchpulse -d matchpulse"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      NODE_ENV: development
+      PORT: "8080"
+      APP_VERSION: local-compose
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: matchpulse
+      PGPASSWORD: matchpulse
+      PGDATABASE: matchpulse
+      PGSSLMODE: disable
+      ALLOWED_ORIGIN: "*"
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8080/readyz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "3000:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  db-data:
