@@ -4,6 +4,9 @@ This page is written so you can **explain the project out loud** without
 memorising it. It starts with a plain-English analogy, then a demo script, then a
 file-by-file tour, then likely questions and short answers.
 
+For a single, self-contained explanation of what the project is and how it works,
+see [`PROJECT_EXPLANATION.md`](PROJECT_EXPLANATION.md).
+
 ---
 
 ## 0. The 20-second summary

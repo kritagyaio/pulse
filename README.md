@@ -274,6 +274,7 @@ deploy with your own account.
 
 | Document | Contents |
 |---|---|
+| [`docs/PROJECT_EXPLANATION.md`](docs/PROJECT_EXPLANATION.md) | Plain-language "what this is and how it works" walkthrough for a presentation |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Diagrams, request flow, design decisions, trade-offs |
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Step-by-step AWS and GitHub setup, teardown |
 | [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | Autoscaling, rollout/rollback, monitoring, debugging |
