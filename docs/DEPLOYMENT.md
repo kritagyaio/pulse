@@ -11,7 +11,7 @@ friendly. The short version is in the [README](../README.md#deploy-to-aws-short-
 |---|---|---|
 | AWS CLI | v2 recommended | `aws --version` |
 | Terraform | ≥ 1.6 | `terraform version` |
-| kubectl | matching cluster (1.30.x) | `kubectl version --client` |
+| kubectl | matching cluster (1.35.x) | `kubectl version --client` |
 | Helm | ≥ 3.14 | `helm version` |
 | Docker | any recent | `docker version` |
 | Node.js | ≥ 20 (only for local dev) | `node --version` |

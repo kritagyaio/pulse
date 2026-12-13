@@ -1,7 +1,7 @@
 aws_region = "us-east-1"
 
 project_name  = "matchpulse"
-cluster_version = "1.30"
+cluster_version = "1.35"
 
 # owner/repository on GitHub, e.g. "kritagya/pulse"
 github_repository = "YOUR_GITHUB_USER/pulse"

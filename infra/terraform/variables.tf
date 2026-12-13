@@ -13,7 +13,7 @@ variable "project_name" {
 variable "cluster_version" {
   description = "EKS control plane version."
   type        = string
-  default     = "1.30"
+  default     = "1.35"
 }
 
 variable "node_instance_types" {
