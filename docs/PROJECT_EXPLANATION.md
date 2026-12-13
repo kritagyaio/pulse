@@ -9,26 +9,119 @@ scaled, secured, and operated**.
 
 ---
 
-## 1. Architecture
+## 1. Complete end-to-end flow
+
+### A. User flow: sending and reading a message
 
 ```mermaid
-flowchart LR
-    U[Browser] --> ALB[ALB]
-    ALB --> FE[frontend pods<br/>nginx]
-    FE -->|/api/*| BE[backend pods<br/>Express]
-    BE --> DB[(RDS PostgreSQL)]
-    GH[GitHub Actions] -->|OIDC| IAM[AWS IAM role]
-    GH -->|push| ECR[(ECR)]
-    ECR -->|pull| FE
-    ECR -->|pull| BE
-    HPA[HPA + metrics-server] -.->|scale| BE
-    FE -.-> CW[CloudWatch]
-    BE -.-> CW
+sequenceDiagram
+    actor User
+    participant Browser
+    participant ALB
+    participant nginx as Frontend nginx
+    participant API as Backend Express
+    participant DB as RDS PostgreSQL
+
+    User->>Browser: Open MatchPulse
+    Browser->>ALB: GET /
+    ALB->>nginx: Route to frontend pod
+    nginx-->>Browser: React app
+
+    Browser->>ALB: GET /api/pulses + /api/stats
+    ALB->>nginx: Route to frontend pod
+    nginx->>API: Proxy /api/*
+    API->>DB: SELECT pulses + COUNT
+    DB-->>API: Rows
+    API-->>nginx: JSON
+    nginx-->>Browser: Feed + stats
+
+    User->>Browser: Enter name + message, submit
+    Browser->>ALB: POST /api/pulses
+    ALB->>nginx: Route to frontend pod
+    nginx->>API: Proxy /api/pulses
+    API->>API: Validate (author 2-60, message 1-280)
+    API->>DB: INSERT pulse
+    DB-->>API: New row
+    API-->>nginx: 201 JSON
+    nginx-->>Browser: Success
+    Browser->>ALB: Refresh feed + stats
 ```
 
-**Request flow:** Browser → ALB → frontend nginx → backend ClusterIP Service →
-RDS. Only the frontend is public. nginx proxies `/api/*` internally, which avoids
-CORS and keeps the backend unreachable from the internet.
+In words:
+
+1. Browser opens the ALB URL.
+2. ALB sends the request to a frontend pod.
+3. nginx serves the React app.
+4. The browser requests `/api/pulses` and `/api/stats`.
+5. nginx proxies those calls to the internal backend Service.
+6. The backend reads PostgreSQL and returns JSON.
+7. The user submits a name and message.
+8. nginx proxies `POST /api/pulses`; the backend validates it and inserts a row.
+9. The UI refreshes and shows the new pulse. It also polls every 10 seconds.
+
+Only the frontend is public. The backend is `ClusterIP`-only, so the internet
+cannot reach it directly.
+
+### B. Internal flow: infrastructure and deployment
+
+```mermaid
+flowchart TB
+    Dev[Developer] -->|git push main| GHA[GitHub Actions]
+    TF[Terraform run locally] --> VPC[VPC + subnets]
+    TF --> EKS[EKS cluster]
+    TF --> RDS[(RDS PostgreSQL)]
+    TF --> ECR[(ECR)]
+    TF --> IAM[IAM / OIDC roles]
+
+    GHA -->|1 test| Tests[CI checks]
+    GHA -->|2 OIDC| IAM
+    GHA -->|3 build + push SHA tag| ECR
+    GHA -->|4 kubectl apply / set image| EKS
+    EKS --> Pods[frontend + backend pods]
+    ECR -->|pull images| Pods
+    Pods -->|SQL| RDS
+    Pods -.->|logs + metrics| CW[CloudWatch]
+    Ingress[Ingress] --> Ctrl[ALB Controller]
+    Ctrl -->|creates| ALB[ALB]
+    ALB -->|HTTP| Pods
+    HPA[HPA + metrics-server] -.->|scale| Pods
+```
+
+In words:
+
+1. **You run Terraform locally.** It calls AWS APIs and creates the VPC, EKS,
+   RDS, ECR, and IAM/OIDC roles. GitHub Actions does **not** create these.
+2. Helm installs the ALB Controller and metrics-server. A script writes the RDS
+   password into a Kubernetes Secret.
+3. A developer pushes code to `main`.
+4. GitHub Actions runs tests and builds the images.
+5. GitHub assumes the AWS deploy role using **OIDC** — no stored keys.
+6. Actions pushes SHA-tagged images to the existing ECR repositories.
+7. Actions runs `kubectl apply` and `kubectl set image` against the existing EKS
+   cluster.
+8. EKS pulls the images from ECR and starts the frontend/backend pods.
+9. The ALB Controller sees the Ingress and creates the ALB.
+10. The HPA scales pods on CPU; CloudWatch receives logs and metrics.
+
+### C. What creates what
+
+| Thing | Created by |
+|---|---|
+| VPC, EKS, RDS, ECR, IAM roles | **Terraform** |
+| Docker images | **GitHub Actions** |
+| Kubernetes Deployments, Services, HPA | **GitHub Actions** (`kubectl apply`) |
+| ALB | **AWS Load Balancer Controller** (triggered by the Ingress) |
+| Pulses (user data) | **Backend** inserts them into **RDS** |
+
+### D. Data flow
+
+| Data | Path |
+|---|---|
+| New message | Browser → nginx → backend → RDS row |
+| Feed and stats | RDS → backend → nginx → browser |
+| Container image | Source → Actions build → ECR → EKS node → pod |
+| Logs and metrics | Container stdout → CloudWatch |
+| Infrastructure state | Terraform → AWS APIs → resources + Terraform state |
 
 ---
 
@@ -66,20 +159,17 @@ CORS and keeps the backend unreachable from the internet.
 
 ---
 
-## 4. How deployment works
+## 4. Deployment details
 
-1. **Terraform** creates the VPC, EKS cluster, node group, RDS, ECR, IAM/OIDC
-   roles, and CloudWatch add-on.
-2. **Helm scripts** install the AWS Load Balancer Controller and metrics-server.
-   The RDS password is written directly into a Kubernetes Secret, never Git.
-3. **Push to `main`** triggers GitHub Actions:
-   - test: typecheck, unit tests, builds;
-   - build: OIDC login → build two images → push SHA-tagged images to ECR;
-   - deploy: `kubectl apply` → `kubectl set image` → wait for rollout;
-   - on failure: automatic `kubectl rollout undo` + diagnostics.
-4. The **ALB Controller** sees the Ingress and creates the ALB.
-5. **HPA** adds pods when CPU passes 60% of the CPU request.
-6. **CloudWatch** receives logs and metrics.
+- **Terraform** creates the AWS platform. GitHub Actions only delivers
+  application changes to it.
+- The deploy workflow runs tests, builds and pushes SHA-tagged images using
+  OIDC, applies the manifests, sets the new image, and waits for
+  `kubectl rollout status`.
+- If the rollout fails, the workflow runs `kubectl rollout undo` and prints
+  diagnostics.
+- The ALB Controller creates the ALB from the Ingress; HPA and CloudWatch run
+  continuously after deployment.
 
 ---
 

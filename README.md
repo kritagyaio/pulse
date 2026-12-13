@@ -278,6 +278,7 @@ deploy with your own account.
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Diagrams, request flow, design decisions, trade-offs |
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Step-by-step AWS and GitHub setup, teardown |
 | [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | Autoscaling, rollout/rollback, monitoring, debugging |
+| [`docs/ROLLOUT_DEMO.md`](docs/ROLLOUT_DEMO.md) | Local kind-based rollout/rollback demo (no AWS cost) |
 | [`docs/LOCAL_DEVELOPMENT.md`](docs/LOCAL_DEVELOPMENT.md) | Run without Docker, API examples, database access |
 | [`docs/TEACHER_GUIDE.md`](docs/TEACHER_GUIDE.md) | 10-minute demo, explanation script, viva Q&A |
 | [`docs/PHASES.md`](docs/PHASES.md) | The project phases, files, and verification commands |

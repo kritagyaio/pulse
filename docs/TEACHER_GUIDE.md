@@ -137,6 +137,9 @@ sed -n '1,160p' .github/workflows/deploy.yml
 sed -n '1,120p' docs/EVIDENCE.md
 ```
 
+For a scripted local rollout/rollback demo that needs no AWS account, see
+[`ROLLOUT_DEMO.md`](ROLLOUT_DEMO.md).
+
 Finish with the honest statement from section 1.
 
 ---
